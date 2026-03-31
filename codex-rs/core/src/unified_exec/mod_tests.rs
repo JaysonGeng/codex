@@ -111,6 +111,7 @@ async fn exec_command_with_tty(
             process: Arc::clone(&process),
             call_id: context.call_id.clone(),
             process_id,
+            raw_command: cmd.to_string(),
             command: command.clone(),
             tty,
             network_approval_id: None,
@@ -163,6 +164,7 @@ async fn exec_command_with_tty(
         process_id: response_process_id,
         exit_code,
         original_token_count: Some(approx_token_count(&text)),
+        raw_command: Some(cmd.to_string()),
         session_command: Some(command),
     })
 }

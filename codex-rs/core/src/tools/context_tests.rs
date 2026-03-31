@@ -249,6 +249,7 @@ fn exec_command_tool_output_formats_truncated_response() {
         process_id: None,
         exit_code: Some(0),
         original_token_count: Some(10),
+        raw_command: Some("rm -rf /tmp/example.sqlite".to_string()),
         session_command: Some(vec![
             "/bin/zsh".to_string(),
             "-lc".to_string(),

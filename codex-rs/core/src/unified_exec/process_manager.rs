@@ -98,6 +98,7 @@ struct PreparedProcessHandles {
     output_closed_notify: Arc<Notify>,
     cancellation_token: CancellationToken,
     pause_state: Option<watch::Receiver<bool>>,
+    raw_command: String,
     command: Vec<String>,
     process_id: i32,
     tty: bool,
@@ -166,6 +167,7 @@ impl UnifiedExecProcessManager {
             .workdir
             .clone()
             .unwrap_or_else(|| context.turn.cwd.to_path_buf());
+        let raw_command = request.command.last().cloned().unwrap_or_default();
         let process = self
             .open_session_with_sandbox(&request, cwd.clone(), context)
             .await;
@@ -207,6 +209,7 @@ impl UnifiedExecProcessManager {
             self.store_process(
                 Arc::clone(&process),
                 context,
+                &raw_command,
                 &request.command,
                 cwd.clone(),
                 start,
@@ -327,6 +330,7 @@ impl UnifiedExecProcessManager {
             process_id: response_process_id,
             exit_code,
             original_token_count: Some(original_token_count),
+            raw_command: Some(raw_command),
             session_command: Some(request.command.clone()),
         };
 
@@ -347,6 +351,7 @@ impl UnifiedExecProcessManager {
             output_closed_notify,
             cancellation_token,
             pause_state,
+            raw_command,
             command: session_command,
             process_id,
             tty,
@@ -446,6 +451,7 @@ impl UnifiedExecProcessManager {
             process_id,
             exit_code,
             original_token_count: Some(original_token_count),
+            raw_command: Some(raw_command),
             session_command: Some(session_command.clone()),
         };
 
@@ -514,6 +520,7 @@ impl UnifiedExecProcessManager {
             output_closed_notify,
             cancellation_token,
             pause_state,
+            raw_command: entry.raw_command.clone(),
             command: entry.command.clone(),
             process_id: entry.process_id,
             tty: entry.tty,
@@ -525,6 +532,7 @@ impl UnifiedExecProcessManager {
         &self,
         process: Arc<UnifiedExecProcess>,
         context: &UnifiedExecContext,
+        raw_command: &str,
         command: &[String],
         cwd: PathBuf,
         started_at: Instant,
@@ -537,6 +545,7 @@ impl UnifiedExecProcessManager {
             process: Arc::clone(&process),
             call_id: context.call_id.clone(),
             process_id,
+            raw_command: raw_command.to_string(),
             command: command.to_vec(),
             tty,
             network_approval_id,

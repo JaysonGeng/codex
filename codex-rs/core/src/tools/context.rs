@@ -293,6 +293,7 @@ pub struct ExecCommandToolOutput {
     pub process_id: Option<i32>,
     pub exit_code: Option<i32>,
     pub original_token_count: Option<usize>,
+    pub raw_command: Option<String>,
     pub session_command: Option<Vec<String>>,
 }
 

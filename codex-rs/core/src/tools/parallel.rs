@@ -164,6 +164,7 @@ impl ToolCallRuntime {
         AnyToolResult {
             call_id: call.call_id.clone(),
             payload: call.payload.clone(),
+            post_tool_use_payload: None,
             result: Box::new(AbortedToolOutput {
                 message: Self::abort_message(call, secs),
             }),

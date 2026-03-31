@@ -66,7 +66,7 @@ pub trait ToolHandler: Send + Sync {
         &self,
         _call_id: &str,
         _payload: &ToolPayload,
-        _result: &dyn ToolOutput,
+        _result: &Self::Output,
     ) -> Option<PostToolUsePayload> {
         None
     }
@@ -79,6 +79,7 @@ pub trait ToolHandler: Send + Sync {
 pub(crate) struct AnyToolResult {
     pub(crate) call_id: String,
     pub(crate) payload: ToolPayload,
+    pub(crate) post_tool_use_payload: Option<PostToolUsePayload>,
     pub(crate) result: Box<dyn ToolOutput>,
 }
 
@@ -108,6 +109,7 @@ pub(crate) struct PreToolUsePayload {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PostToolUsePayload {
+    pub(crate) tool_use_id: String,
     pub(crate) command: String,
     pub(crate) tool_response: Value,
 }
@@ -119,13 +121,6 @@ trait AnyToolHandler: Send + Sync {
     async fn is_mutating(&self, invocation: &ToolInvocation) -> bool;
 
     fn pre_tool_use_payload(&self, invocation: &ToolInvocation) -> Option<PreToolUsePayload>;
-
-    fn post_tool_use_payload(
-        &self,
-        call_id: &str,
-        payload: &ToolPayload,
-        result: &dyn ToolOutput,
-    ) -> Option<PostToolUsePayload>;
 
     async fn handle_any(
         &self,
@@ -150,15 +145,6 @@ where
         ToolHandler::pre_tool_use_payload(self, invocation)
     }
 
-    fn post_tool_use_payload(
-        &self,
-        call_id: &str,
-        payload: &ToolPayload,
-        result: &dyn ToolOutput,
-    ) -> Option<PostToolUsePayload> {
-        ToolHandler::post_tool_use_payload(self, call_id, payload, result)
-    }
-
     async fn handle_any(
         &self,
         invocation: ToolInvocation,
@@ -166,9 +152,12 @@ where
         let call_id = invocation.call_id.clone();
         let payload = invocation.payload.clone();
         let output = self.handle(invocation).await?;
+        let post_tool_use_payload =
+            ToolHandler::post_tool_use_payload(self, &call_id, &payload, &output);
         Ok(AnyToolResult {
             call_id,
             payload,
+            post_tool_use_payload,
             result: Box::new(output),
         })
     }
@@ -355,13 +344,9 @@ impl ToolRegistry {
         emit_metric_for_tool_read(&invocation, success).await;
         let post_tool_use_payload = if success {
             let guard = response_cell.lock().await;
-            guard.as_ref().and_then(|result| {
-                handler.post_tool_use_payload(
-                    &result.call_id,
-                    &result.payload,
-                    result.result.as_ref(),
-                )
-            })
+            guard
+                .as_ref()
+                .and_then(|result| result.post_tool_use_payload.clone())
         } else {
             None
         };
@@ -370,7 +355,7 @@ impl ToolRegistry {
                 run_post_tool_use_hooks(
                     &invocation.session,
                     &invocation.turn,
-                    invocation.call_id.clone(),
+                    post_tool_use_payload.tool_use_id,
                     post_tool_use_payload.command,
                     post_tool_use_payload.tool_response,
                 )

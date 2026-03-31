@@ -147,6 +147,7 @@ struct ProcessEntry {
     process: Arc<UnifiedExecProcess>,
     call_id: String,
     process_id: i32,
+    raw_command: String,
     command: Vec<String>,
     tty: bool,
     network_approval_id: Option<String>,

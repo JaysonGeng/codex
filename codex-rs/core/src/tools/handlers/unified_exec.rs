@@ -140,20 +140,27 @@ impl ToolHandler for UnifiedExecHandler {
         &self,
         call_id: &str,
         payload: &ToolPayload,
-        result: &dyn ToolOutput,
+        result: &Self::Output,
     ) -> Option<PostToolUsePayload> {
         let ToolPayload::Function { arguments } = payload else {
             return None;
         };
-
-        let args = parse_arguments::<ExecCommandArgs>(arguments).ok()?;
-        if args.tty {
-            return None;
-        }
-
         let tool_response = result.post_tool_use_response(call_id, payload)?;
+        let command = if let Ok(args) = parse_arguments::<ExecCommandArgs>(arguments) {
+            if args.tty {
+                return None;
+            }
+            args.cmd
+        } else {
+            result.raw_command.clone()?
+        };
         Some(PostToolUsePayload {
-            command: args.cmd,
+            tool_use_id: if result.event_call_id.is_empty() {
+                call_id.to_string()
+            } else {
+                result.event_call_id.clone()
+            },
+            command,
             tool_response,
         })
     }
@@ -298,6 +305,7 @@ impl ToolHandler for UnifiedExecHandler {
                         process_id: None,
                         exit_code: None,
                         original_token_count: None,
+                        raw_command: None,
                         session_command: None,
                     });
                 }

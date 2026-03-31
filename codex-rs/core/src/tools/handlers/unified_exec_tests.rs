@@ -256,6 +256,7 @@ fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_shot_co
         process_id: None,
         exit_code: Some(0),
         original_token_count: None,
+        raw_command: Some("echo three".to_string()),
         session_command: Some(vec![
             "/bin/zsh".to_string(),
             "-lc".to_string(),
@@ -266,6 +267,7 @@ fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_shot_co
     assert_eq!(
         UnifiedExecHandler.post_tool_use_payload("call-43", &payload, &output),
         Some(crate::tools::registry::PostToolUsePayload {
+            tool_use_id: "event-43".to_string(),
             command: "echo three".to_string(),
             tool_response: serde_json::json!("three"),
         })
@@ -286,6 +288,7 @@ fn exec_command_post_tool_use_payload_skips_interactive_exec() {
         process_id: None,
         exit_code: Some(0),
         original_token_count: None,
+        raw_command: Some("echo three".to_string()),
         session_command: Some(vec![
             "/bin/zsh".to_string(),
             "-lc".to_string(),
@@ -313,6 +316,7 @@ fn exec_command_post_tool_use_payload_skips_running_sessions() {
         process_id: Some(45),
         exit_code: None,
         original_token_count: None,
+        raw_command: Some("echo three".to_string()),
         session_command: Some(vec![
             "/bin/zsh".to_string(),
             "-lc".to_string(),
@@ -323,5 +327,42 @@ fn exec_command_post_tool_use_payload_skips_running_sessions() {
     assert_eq!(
         UnifiedExecHandler.post_tool_use_payload("call-45", &payload, &output),
         None
+    );
+}
+
+#[test]
+fn write_stdin_post_tool_use_payload_uses_original_exec_call_id_and_command_on_completion() {
+    let payload = ToolPayload::Function {
+        arguments: serde_json::json!({
+            "chars": "",
+            "session_id": 45,
+            "yield_time_ms": 250
+        })
+        .to_string(),
+    };
+    let output = ExecCommandToolOutput {
+        event_call_id: "call-45".to_string(),
+        chunk_id: "chunk-2".to_string(),
+        wall_time: std::time::Duration::from_millis(650),
+        raw_output: b"three".to_vec(),
+        max_output_tokens: None,
+        process_id: None,
+        exit_code: Some(0),
+        original_token_count: None,
+        raw_command: Some("echo three".to_string()),
+        session_command: Some(vec![
+            "/bin/zsh".to_string(),
+            "-lc".to_string(),
+            "echo three".to_string(),
+        ]),
+    };
+
+    assert_eq!(
+        UnifiedExecHandler.post_tool_use_payload("poll-call-45", &payload, &output),
+        Some(crate::tools::registry::PostToolUsePayload {
+            tool_use_id: "call-45".to_string(),
+            command: "echo three".to_string(),
+            tool_response: serde_json::json!("three"),
+        })
     );
 }
