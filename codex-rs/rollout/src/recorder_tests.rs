@@ -147,6 +147,63 @@ async fn recorder_materializes_only_after_explicit_persist() -> std::io::Result<
 }
 
 #[tokio::test]
+async fn stale_recorder_clones_noop_cleanly_after_shutdown() -> std::io::Result<()> {
+    let home = TempDir::new().expect("temp dir");
+    let config = test_config(home.path());
+    let recorder = RolloutRecorder::new(
+        &config,
+        RolloutRecorderParams::new(
+            ThreadId::new(),
+            /*forked_from_id*/ None,
+            SessionSource::Exec,
+            BaseInstructions::default(),
+            Vec::new(),
+            EventPersistenceMode::Limited,
+        ),
+        /*state_db_ctx*/ None,
+        /*state_builder*/ None,
+    )
+    .await?;
+    let stale = recorder.clone();
+    let rollout_path = recorder.rollout_path().to_path_buf();
+
+    recorder
+        .record_items(&[RolloutItem::EventMsg(EventMsg::UserMessage(
+            UserMessageEvent {
+                message: "persisted-before-shutdown".to_string(),
+                images: None,
+                local_images: Vec::new(),
+                text_elements: Vec::new(),
+            },
+        ))])
+        .await?;
+    recorder.persist().await?;
+    recorder.flush().await?;
+    let text_before_shutdown = fs::read_to_string(&rollout_path)?;
+    assert!(text_before_shutdown.contains("persisted-before-shutdown"));
+
+    recorder.shutdown().await?;
+
+    stale
+        .record_items(&[RolloutItem::EventMsg(EventMsg::UserMessage(
+            UserMessageEvent {
+                message: "late-after-shutdown".to_string(),
+                images: None,
+                local_images: Vec::new(),
+                text_elements: Vec::new(),
+            },
+        ))])
+        .await?;
+    stale.persist().await?;
+    stale.flush().await?;
+
+    let text_after_shutdown = fs::read_to_string(&rollout_path)?;
+    assert_eq!(text_after_shutdown, text_before_shutdown);
+    assert!(!text_after_shutdown.contains("late-after-shutdown"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn metadata_irrelevant_events_touch_state_db_updated_at() -> std::io::Result<()> {
     let home = TempDir::new().expect("temp dir");
     let config = test_config(home.path());

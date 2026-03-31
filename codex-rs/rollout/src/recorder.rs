@@ -5,6 +5,9 @@ use std::fs::File;
 use std::io::Error as IoError;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use chrono::SecondsFormat;
 use chrono::Utc;
@@ -73,6 +76,7 @@ pub struct RolloutRecorder {
     pub(crate) rollout_path: PathBuf,
     state_db: Option<StateDbHandle>,
     event_persistence_mode: EventPersistenceMode,
+    shutdown_started: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -471,6 +475,7 @@ impl RolloutRecorder {
             rollout_path,
             state_db: state_db_ctx,
             event_persistence_mode,
+            shutdown_started: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -483,6 +488,10 @@ impl RolloutRecorder {
     }
 
     pub async fn record_items(&self, items: &[RolloutItem]) -> std::io::Result<()> {
+        if self.is_shutdown_started() {
+            trace!("ignoring rollout items after shutdown started");
+            return Ok(());
+        }
         let mut filtered = Vec::new();
         for item in items {
             // Note that function calls may look a bit strange if they are
@@ -498,34 +507,80 @@ impl RolloutRecorder {
         if filtered.is_empty() {
             return Ok(());
         }
-        self.tx
-            .send(RolloutCmd::AddItems(filtered))
-            .await
-            .map_err(|e| IoError::other(format!("failed to queue rollout items: {e}")))
+        match self.tx.send(RolloutCmd::AddItems(filtered)).await {
+            Ok(_) => Ok(()),
+            Err(e) if self.is_shutdown_started() => {
+                trace!("ignoring rollout items queued after shutdown started: {e}");
+                Ok(())
+            }
+            Err(e) => Err(IoError::other(format!(
+                "failed to queue rollout items: {e}"
+            ))),
+        }
     }
 
     /// Materialize the rollout file and persist all buffered items.
     ///
     /// This is idempotent; after first materialization, repeated calls are no-ops.
     pub async fn persist(&self) -> std::io::Result<()> {
+        if self.is_shutdown_started() {
+            trace!("ignoring rollout persist after shutdown started");
+            return Ok(());
+        }
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(RolloutCmd::Persist { ack: tx })
-            .await
-            .map_err(|e| IoError::other(format!("failed to queue rollout persist: {e}")))?;
-        rx.await
-            .map_err(|e| IoError::other(format!("failed waiting for rollout persist: {e}")))
+        match self.tx.send(RolloutCmd::Persist { ack: tx }).await {
+            Ok(_) => {}
+            Err(e) if self.is_shutdown_started() => {
+                trace!("ignoring rollout persist queued after shutdown started: {e}");
+                return Ok(());
+            }
+            Err(e) => {
+                return Err(IoError::other(format!(
+                    "failed to queue rollout persist: {e}"
+                )));
+            }
+        }
+        match rx.await {
+            Ok(_) => Ok(()),
+            Err(e) if self.is_shutdown_started() => {
+                trace!("ignoring rollout persist completion after shutdown started: {e}");
+                Ok(())
+            }
+            Err(e) => Err(IoError::other(format!(
+                "failed waiting for rollout persist: {e}"
+            ))),
+        }
     }
 
     /// Flush all queued writes and wait until they are committed by the writer task.
     pub async fn flush(&self) -> std::io::Result<()> {
+        if self.is_shutdown_started() {
+            trace!("ignoring rollout flush after shutdown started");
+            return Ok(());
+        }
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(RolloutCmd::Flush { ack: tx })
-            .await
-            .map_err(|e| IoError::other(format!("failed to queue rollout flush: {e}")))?;
-        rx.await
-            .map_err(|e| IoError::other(format!("failed waiting for rollout flush: {e}")))
+        match self.tx.send(RolloutCmd::Flush { ack: tx }).await {
+            Ok(_) => {}
+            Err(e) if self.is_shutdown_started() => {
+                trace!("ignoring rollout flush queued after shutdown started: {e}");
+                return Ok(());
+            }
+            Err(e) => {
+                return Err(IoError::other(format!(
+                    "failed to queue rollout flush: {e}"
+                )));
+            }
+        }
+        match rx.await {
+            Ok(_) => Ok(()),
+            Err(e) if self.is_shutdown_started() => {
+                trace!("ignoring rollout flush completion after shutdown started: {e}");
+                Ok(())
+            }
+            Err(e) => Err(IoError::other(format!(
+                "failed waiting for rollout flush: {e}"
+            ))),
+        }
     }
 
     pub async fn load_rollout_items(
@@ -611,6 +666,9 @@ impl RolloutRecorder {
     }
 
     pub async fn shutdown(&self) -> std::io::Result<()> {
+        if self.shutdown_started.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
         let (tx_done, rx_done) = oneshot::channel();
         match self.tx.send(RolloutCmd::Shutdown { ack: tx_done }).await {
             Ok(_) => rx_done
@@ -624,6 +682,10 @@ impl RolloutRecorder {
             }
         };
         Ok(())
+    }
+
+    fn is_shutdown_started(&self) -> bool {
+        self.shutdown_started.load(Ordering::Acquire)
     }
 }
 
@@ -827,7 +889,14 @@ async fn rollout_writer(
                 let _ = ack.send(());
             }
             RolloutCmd::Shutdown { ack } => {
+                if let Some(writer) = writer.as_mut()
+                    && let Err(e) = writer.file.flush().await
+                {
+                    let _ = ack.send(());
+                    return Err(e);
+                }
                 let _ = ack.send(());
+                break;
             }
         }
     }
