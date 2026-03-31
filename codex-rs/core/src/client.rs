@@ -1160,9 +1160,10 @@ impl ModelClientSession {
                 .await
             {
                 Ok(_) => {}
-                Err(ApiError::Transport(TransportError::Http { status, .. }))
-                    if status == StatusCode::UPGRADE_REQUIRED =>
-                {
+                Err(ApiError::Transport(TransportError::Http {
+                    status: StatusCode::UPGRADE_REQUIRED | StatusCode::NOT_FOUND,
+                    ..
+                })) => {
                     return Ok(WebsocketStreamOutcome::FallbackToHttp);
                 }
                 Err(ApiError::Transport(
