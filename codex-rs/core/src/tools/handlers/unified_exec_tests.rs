@@ -1,5 +1,6 @@
 use super::*;
 use crate::shell::default_user_shell;
+use crate::shell::get_shell_by_model_provided_path;
 use crate::tools::handlers::parse_arguments_with_base_path;
 use crate::tools::handlers::resolve_workdir_base_path;
 use crate::tools::spec::ZshForkConfig;
@@ -8,6 +9,7 @@ use codex_protocol::models::PermissionProfile;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::tempdir;
 
@@ -24,19 +26,22 @@ fn test_get_command_uses_default_shell_when_unspecified() -> anyhow::Result<()> 
     let json = r#"{"cmd": "echo hello"}"#;
 
     let args: ExecCommandArgs = parse_arguments(json)?;
+    let session_shell = Arc::new(default_user_shell());
 
     assert!(args.shell.is_none());
 
     let command = get_command(
         &args,
-        Arc::new(default_user_shell()),
+        session_shell.clone(),
         &UnifiedExecShellMode::Direct,
         /*allow_login_shell*/ true,
     )
     .map_err(anyhow::Error::msg)?;
 
-    assert_eq!(command.len(), 3);
-    assert_eq!(command[2], "echo hello");
+    assert_eq!(
+        command,
+        session_shell.derive_exec_args("echo hello", /*use_login_shell*/ false)
+    );
     Ok(())
 }
 
@@ -45,6 +50,7 @@ fn test_get_command_respects_explicit_bash_shell() -> anyhow::Result<()> {
     let json = r#"{"cmd": "echo hello", "shell": "/bin/bash"}"#;
 
     let args: ExecCommandArgs = parse_arguments(json)?;
+    let shell = get_shell_by_model_provided_path(&PathBuf::from("/bin/bash"));
 
     assert_eq!(args.shell.as_deref(), Some("/bin/bash"));
 
@@ -56,13 +62,10 @@ fn test_get_command_respects_explicit_bash_shell() -> anyhow::Result<()> {
     )
     .map_err(anyhow::Error::msg)?;
 
-    assert_eq!(command.last(), Some(&"echo hello".to_string()));
-    if command
-        .iter()
-        .any(|arg| arg.eq_ignore_ascii_case("-Command"))
-    {
-        assert!(command.contains(&"-NoProfile".to_string()));
-    }
+    assert_eq!(
+        command,
+        shell.derive_exec_args("echo hello", /*use_login_shell*/ false)
+    );
     Ok(())
 }
 
@@ -71,6 +74,7 @@ fn test_get_command_respects_explicit_powershell_shell() -> anyhow::Result<()> {
     let json = r#"{"cmd": "echo hello", "shell": "powershell"}"#;
 
     let args: ExecCommandArgs = parse_arguments(json)?;
+    let shell = get_shell_by_model_provided_path(&PathBuf::from("powershell"));
 
     assert_eq!(args.shell.as_deref(), Some("powershell"));
 
@@ -82,7 +86,10 @@ fn test_get_command_respects_explicit_powershell_shell() -> anyhow::Result<()> {
     )
     .map_err(anyhow::Error::msg)?;
 
-    assert_eq!(command[2], "echo hello");
+    assert_eq!(
+        command,
+        shell.derive_exec_args("echo hello", /*use_login_shell*/ false)
+    );
     Ok(())
 }
 
@@ -91,6 +98,7 @@ fn test_get_command_respects_explicit_cmd_shell() -> anyhow::Result<()> {
     let json = r#"{"cmd": "echo hello", "shell": "cmd"}"#;
 
     let args: ExecCommandArgs = parse_arguments(json)?;
+    let shell = get_shell_by_model_provided_path(&PathBuf::from("cmd"));
 
     assert_eq!(args.shell.as_deref(), Some("cmd"));
 
@@ -102,7 +110,32 @@ fn test_get_command_respects_explicit_cmd_shell() -> anyhow::Result<()> {
     )
     .map_err(anyhow::Error::msg)?;
 
-    assert_eq!(command[2], "echo hello");
+    assert_eq!(
+        command,
+        shell.derive_exec_args("echo hello", /*use_login_shell*/ false)
+    );
+    Ok(())
+}
+
+#[test]
+fn test_get_command_honors_explicit_login_when_allowed() -> anyhow::Result<()> {
+    let json = r#"{"cmd": "echo hello", "login": true}"#;
+
+    let args: ExecCommandArgs = parse_arguments(json)?;
+    let session_shell = Arc::new(default_user_shell());
+
+    let command = get_command(
+        &args,
+        session_shell.clone(),
+        &UnifiedExecShellMode::Direct,
+        /*allow_login_shell*/ true,
+    )
+    .map_err(anyhow::Error::msg)?;
+
+    assert_eq!(
+        command,
+        session_shell.derive_exec_args("echo hello", /*use_login_shell*/ true)
+    );
     Ok(())
 }
 

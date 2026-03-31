@@ -72,7 +72,7 @@ fn assert_safe(shell: &Shell, command: &str) {
 }
 
 #[tokio::test]
-async fn shell_command_handler_to_exec_params_uses_session_shell_and_turn_context() {
+async fn shell_command_handler_to_exec_params_defaults_to_non_login_and_uses_turn_context() {
     let (session, turn_context) = make_session_and_context().await;
 
     let command = "echo hello".to_string();
@@ -84,7 +84,7 @@ async fn shell_command_handler_to_exec_params_uses_session_shell_and_turn_contex
 
     let expected_command = session
         .user_shell()
-        .derive_exec_args(&command, /*use_login_shell*/ true);
+        .derive_exec_args(&command, /*use_login_shell*/ false);
     let expected_cwd = turn_context.resolve_path(workdir.clone());
     let expected_env = create_env(
         &turn_context.shell_environment_policy,
@@ -120,6 +120,37 @@ async fn shell_command_handler_to_exec_params_uses_session_shell_and_turn_contex
     assert_eq!(exec_params.sandbox_permissions, sandbox_permissions);
     assert_eq!(exec_params.justification, justification);
     assert_eq!(exec_params.arg0, None);
+}
+
+#[tokio::test]
+async fn shell_command_handler_to_exec_params_honors_explicit_login_when_allowed() {
+    let (session, turn_context) = make_session_and_context().await;
+    let params = ShellCommandToolCallParams {
+        command: "echo hello".to_string(),
+        workdir: None,
+        login: Some(true),
+        timeout_ms: None,
+        sandbox_permissions: None,
+        additional_permissions: None,
+        prefix_rule: None,
+        justification: None,
+    };
+
+    let exec_params = ShellCommandHandler::to_exec_params(
+        &params,
+        &session,
+        &turn_context,
+        session.conversation_id,
+        /*allow_login_shell*/ true,
+    )
+    .expect("explicit login shells should be allowed");
+
+    assert_eq!(
+        exec_params.command,
+        session
+            .user_shell()
+            .derive_exec_args("echo hello", /*use_login_shell*/ true)
+    );
 }
 
 #[test]

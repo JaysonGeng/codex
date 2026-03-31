@@ -387,7 +387,7 @@ pub(crate) fn get_command(
             );
         }
         Some(use_login_shell) => use_login_shell,
-        None => allow_login_shell,
+        None => false,
     };
 
     match shell_mode {

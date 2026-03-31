@@ -87,9 +87,7 @@ fn shell_command_for_invocation(invocation: &ToolInvocation) -> Option<(Vec<Stri
                 if !invocation.turn.tools_config.allow_login_shell && params.login == Some(true) {
                     return (Vec::new(), invocation.turn.resolve_path(params.workdir));
                 }
-                let use_login_shell = params
-                    .login
-                    .unwrap_or(invocation.turn.tools_config.allow_login_shell);
+                let use_login_shell = params.login.unwrap_or(false);
                 let command = invocation
                     .session
                     .user_shell()

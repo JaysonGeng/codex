@@ -125,13 +125,13 @@ impl ShellCommandHandler {
         login: Option<bool>,
         allow_login_shell: bool,
     ) -> Result<bool, FunctionCallError> {
-        if !allow_login_shell && login == Some(true) {
-            return Err(FunctionCallError::RespondToModel(
+        match login {
+            Some(true) if !allow_login_shell => Err(FunctionCallError::RespondToModel(
                 "login shell is disabled by config; omit `login` or set it to false.".to_string(),
-            ));
+            )),
+            Some(use_login_shell) => Ok(use_login_shell),
+            None => Ok(false),
         }
-
-        Ok(login.unwrap_or(allow_login_shell))
     }
 
     fn base_command(shell: &Shell, command: &str, use_login_shell: bool) -> Vec<String> {

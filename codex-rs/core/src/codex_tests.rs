@@ -4374,6 +4374,29 @@ async fn run_user_shell_command_does_not_set_reference_context_item() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn run_user_shell_command_uses_non_login_shell_by_default() {
+    let (session, _turn_context, rx) = make_session_and_context_with_rx().await;
+
+    handlers::run_user_shell_command(&session, "sub-id".to_string(), "echo shell".to_string())
+        .await;
+
+    let deadline = StdDuration::from_secs(15);
+    let start = std::time::Instant::now();
+    loop {
+        let remaining = deadline.saturating_sub(start.elapsed());
+        let evt = tokio::time::timeout(remaining, rx.recv())
+            .await
+            .expect("timeout waiting for event")
+            .expect("event");
+        if let EventMsg::ExecCommandBegin(begin) = evt.msg {
+            assert_eq!(begin.command[1], "-c");
+            break;
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct NeverEndingTask {
     kind: TaskKind,

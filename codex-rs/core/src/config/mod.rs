@@ -197,11 +197,12 @@ pub struct Permissions {
     /// Whether the model may request a login shell for shell-based tools.
     /// Default to `true`
     ///
-    /// If `true`, the model may request a login shell (`login = true`), and
-    /// omitting `login` defaults to using a login shell.
+    /// If `true`, the model may request a login shell (`login = true`), but
+    /// omitting `login` defaults to a non-login shell so Codex preserves the
+    /// caller's environment ordering.
     /// If `false`, the model can never use a login shell: `login = true`
-    /// requests are rejected, and omitting `login` defaults to a non-login
-    /// shell.
+    /// requests are rejected, and omitting `login` still defaults to a
+    /// non-login shell.
     pub allow_login_shell: bool,
     /// Policy used to build process environments for shell/unified exec.
     pub shell_environment_policy: ShellEnvironmentPolicy,
@@ -1105,11 +1106,12 @@ pub struct ConfigToml {
     /// Whether the model may request a login shell for shell-based tools.
     /// Default to `true`
     ///
-    /// If `true`, the model may request a login shell (`login = true`), and
-    /// omitting `login` defaults to using a login shell.
+    /// If `true`, the model may request a login shell (`login = true`), but
+    /// omitting `login` defaults to a non-login shell so Codex preserves the
+    /// caller's environment ordering.
     /// If `false`, the model can never use a login shell: `login = true`
-    /// requests are rejected, and omitting `login` defaults to a non-login
-    /// shell.
+    /// requests are rejected, and omitting `login` still defaults to a
+    /// non-login shell.
     pub allow_login_shell: Option<bool>,
 
     /// Sandbox mode to use.

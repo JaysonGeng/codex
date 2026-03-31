@@ -27,7 +27,7 @@ Examples of valid command strings:
             + &windows_shell_safety_description()
     } else {
         r#"Runs a shell command and returns its output.
-- The arguments to `shell` will be passed to execvp(). Most terminal commands should be prefixed with ["bash", "-lc"].
+- The arguments to `shell` will be passed to execvp(). Most terminal commands should be prefixed with ["bash", "-c"].
 - Always set the `workdir` param when using the shell function. Do not use `cd` unless absolutely necessary."#
             .to_string()
     };
@@ -176,7 +176,7 @@ fn exec_command_tool_matches_expected_spec() {
             "login".to_string(),
             JsonSchema::Boolean {
                 description: Some(
-                    "Whether to run the shell with -l/-i semantics. Defaults to true.".to_string(),
+                    "Whether to run the shell with -l/-i semantics. Defaults to false.".to_string(),
                 ),
             },
         ),
@@ -306,7 +306,7 @@ Examples of valid command strings:
         )
     } else {
         r#"Runs a shell command and returns its output.
-- The arguments to `shell` will be passed to execvp(). Most terminal commands should be prefixed with ["bash", "-lc"].
+- The arguments to `shell` will be passed to execvp(). Most terminal commands should be prefixed with ["bash", "-c"].
 - Always set the `workdir` param when using the shell function. Do not use `cd` unless absolutely necessary."#
             .to_string()
     };
@@ -414,7 +414,7 @@ Examples of valid command strings:
             "login".to_string(),
             JsonSchema::Boolean {
                 description: Some(
-                    "Whether to run the shell with login shell semantics. Defaults to true."
+                    "Whether to run the shell with login shell semantics. Defaults to false."
                         .to_string(),
                 ),
             },
