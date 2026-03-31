@@ -1238,14 +1238,10 @@ async fn resolve_resume_thread_id(
 }
 
 fn resume_lookup_model_providers(
-    config: &Config,
-    args: &crate::cli::ResumeArgs,
+    _config: &Config,
+    _args: &crate::cli::ResumeArgs,
 ) -> Option<Vec<String>> {
-    if args.last {
-        Some(vec![config.model_provider_id.clone()])
-    } else {
-        None
-    }
+    Some(vec![])
 }
 
 fn canceled_mcp_server_elicitation_response() -> Result<Value, String> {
@@ -1865,7 +1861,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resume_lookup_model_providers_filters_only_last_lookup() {
+    async fn resume_lookup_model_providers_searches_across_all_local_providers() {
         let codex_home = tempdir().expect("create temp codex home");
         let cwd = tempdir().expect("create temp cwd");
         let mut config = ConfigBuilder::default()
@@ -1893,9 +1889,12 @@ mod tests {
 
         assert_eq!(
             resume_lookup_model_providers(&config, &last_args),
-            Some(vec!["test-provider".to_string()])
+            Some(vec![])
         );
-        assert_eq!(resume_lookup_model_providers(&config, &named_args), None);
+        assert_eq!(
+            resume_lookup_model_providers(&config, &named_args),
+            Some(vec![])
+        );
     }
 
     #[test]

@@ -108,6 +108,7 @@ struct PageLoadRequest {
     sort_key: ThreadSortKey,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone)]
 enum ProviderFilter {
     Any,
@@ -151,8 +152,8 @@ struct PickerPage {
 /// new sessions appear during pagination.
 ///
 /// Filtering happens in two layers:
-/// 1. Provider and source filtering at the backend (only interactive CLI sessions
-///    for the current model provider).
+/// 1. Provider and source filtering at the backend (interactive CLI sessions across
+///    local providers by default).
 /// 2. Working-directory filtering at the picker (unless `--all` is passed).
 #[allow(dead_code)]
 pub async fn run_resume_picker(
@@ -234,11 +235,7 @@ async fn run_session_picker_with_loader(
     bg_rx: mpsc::UnboundedReceiver<BackgroundEvent>,
 ) -> Result<SessionSelection> {
     let alt = AltScreenGuard::enter(tui);
-    let provider_filter = if is_remote {
-        ProviderFilter::Any
-    } else {
-        ProviderFilter::MatchDefault(config.model_provider_id.to_string())
-    };
+    let provider_filter = ProviderFilter::Any;
     let codex_home = config.codex_home.as_path();
     let filter_cwd = if show_all || is_remote {
         // Remote sessions live in the server's filesystem namespace, so the client
@@ -1113,7 +1110,7 @@ fn thread_list_params(
             ThreadSortKey::UpdatedAt => AppServerThreadSortKey::UpdatedAt,
         }),
         model_providers: match provider_filter {
-            ProviderFilter::Any => None,
+            ProviderFilter::Any => Some(vec![]),
             ProviderFilter::MatchDefault(default_provider) => Some(vec![default_provider]),
         },
         source_kinds: (!include_non_interactive)
@@ -1834,7 +1831,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_thread_list_params_omit_provider_filter() {
+    fn thread_list_params_use_empty_provider_filter_for_any_provider_lookup() {
         let params = thread_list_params(
             Some(String::from("cursor-1")),
             ProviderFilter::Any,
@@ -1843,7 +1840,7 @@ mod tests {
         );
 
         assert_eq!(params.cursor, Some(String::from("cursor-1")));
-        assert_eq!(params.model_providers, None);
+        assert_eq!(params.model_providers, Some(vec![]));
         assert_eq!(
             params.source_kinds,
             Some(vec![ThreadSourceKind::Cli, ThreadSourceKind::VsCode])
@@ -1860,7 +1857,7 @@ mod tests {
         );
 
         assert_eq!(params.cursor, Some(String::from("cursor-1")));
-        assert_eq!(params.model_providers, None);
+        assert_eq!(params.model_providers, Some(vec![]));
         assert_eq!(params.source_kinds, None);
     }
 
@@ -2433,7 +2430,7 @@ mod tests {
             PathBuf::from("/tmp"),
             FrameRequester::test_dummy(),
             loader,
-            ProviderFilter::MatchDefault(String::from("openai")),
+            ProviderFilter::Any,
             /*show_all*/ true,
             /*filter_cwd*/ None,
             SessionPickerAction::Resume,
@@ -2443,6 +2440,7 @@ mod tests {
         {
             let guard = recorded_requests.lock().unwrap();
             assert_eq!(guard.len(), 1);
+            assert!(matches!(guard[0].provider_filter, ProviderFilter::Any));
             assert_eq!(guard[0].sort_key, ThreadSortKey::UpdatedAt);
         }
 
@@ -2453,6 +2451,7 @@ mod tests {
 
         let guard = recorded_requests.lock().unwrap();
         assert_eq!(guard.len(), 2);
+        assert!(matches!(guard[1].provider_filter, ProviderFilter::Any));
         assert_eq!(guard[1].sort_key, ThreadSortKey::CreatedAt);
     }
 

@@ -464,6 +464,57 @@ async fn thread_list_respects_provider_filter() -> Result<()> {
 }
 
 #[tokio::test]
+async fn thread_list_treats_empty_provider_filter_as_all_providers() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    create_minimal_config(codex_home.path())?;
+
+    create_fake_rollout(
+        codex_home.path(),
+        "2025-01-02T10-00-00",
+        "2025-01-02T10:00:00Z",
+        "X",
+        Some("mock_provider"),
+        /*git_info*/ None,
+    )?;
+    create_fake_rollout(
+        codex_home.path(),
+        "2025-01-02T11-00-00",
+        "2025-01-02T11:00:00Z",
+        "Y",
+        Some("other_provider"),
+        /*git_info*/ None,
+    )?;
+
+    let mut mcp = init_mcp(codex_home.path()).await?;
+
+    let ThreadListResponse {
+        data, next_cursor, ..
+    } = list_threads(
+        &mut mcp,
+        /*cursor*/ None,
+        Some(10),
+        Some(vec![]),
+        /*source_kinds*/ None,
+        /*archived*/ None,
+    )
+    .await?;
+    assert_eq!(data.len(), 2);
+    assert_eq!(next_cursor, None);
+
+    let mut providers: Vec<_> = data
+        .into_iter()
+        .map(|thread| thread.model_provider)
+        .collect();
+    providers.sort_unstable();
+    assert_eq!(
+        providers,
+        vec!["mock_provider".to_string(), "other_provider".to_string()]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn thread_list_respects_cwd_filter() -> Result<()> {
     let codex_home = TempDir::new()?;
     create_minimal_config(codex_home.path())?;

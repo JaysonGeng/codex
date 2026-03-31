@@ -478,7 +478,7 @@ async fn lookup_session_target_by_name_with_app_server(
                 cursor: cursor.clone(),
                 limit: Some(100),
                 sort_key: Some(AppServerThreadSortKey::UpdatedAt),
-                model_providers: None,
+                model_providers: Some(vec![]),
                 source_kinds: Some(vec![ThreadSourceKind::Cli, ThreadSourceKind::VsCode]),
                 archived: Some(false),
                 cwd: None,
@@ -559,7 +559,7 @@ async fn lookup_latest_session_target_with_app_server(
 
 fn latest_session_lookup_params(
     is_remote: bool,
-    config: &Config,
+    _config: &Config,
     cwd_filter: Option<&Path>,
     include_non_interactive: bool,
 ) -> ThreadListParams {
@@ -567,11 +567,7 @@ fn latest_session_lookup_params(
         cursor: None,
         limit: Some(1),
         sort_key: Some(AppServerThreadSortKey::UpdatedAt),
-        model_providers: if is_remote {
-            None
-        } else {
-            Some(vec![config.model_provider_id.clone()])
-        },
+        model_providers: Some(vec![]),
         source_kinds: (!include_non_interactive)
             .then_some(vec![ThreadSourceKind::Cli, ThreadSourceKind::VsCode]),
         archived: Some(false),
@@ -1770,7 +1766,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn latest_session_lookup_params_keep_local_filters_for_embedded_sessions()
+    async fn latest_session_lookup_params_searches_all_providers_for_embedded_sessions()
     -> std::io::Result<()> {
         let temp_dir = TempDir::new()?;
         let config = build_config(&temp_dir).await?;
@@ -1783,13 +1779,13 @@ mod tests {
             /*include_non_interactive*/ false,
         );
 
-        assert_eq!(params.model_providers, Some(vec![config.model_provider_id]));
+        assert_eq!(params.model_providers, Some(vec![]));
         assert_eq!(params.cwd, Some(cwd.to_string_lossy().to_string()));
         Ok(())
     }
 
     #[tokio::test]
-    async fn latest_session_lookup_params_omit_local_filters_for_remote_sessions()
+    async fn latest_session_lookup_params_searches_all_providers_for_remote_sessions()
     -> std::io::Result<()> {
         let temp_dir = TempDir::new()?;
         let config = build_config(&temp_dir).await?;
@@ -1802,7 +1798,7 @@ mod tests {
             /*include_non_interactive*/ false,
         );
 
-        assert_eq!(params.model_providers, None);
+        assert_eq!(params.model_providers, Some(vec![]));
         assert_eq!(params.cwd, None);
         Ok(())
     }
@@ -1856,8 +1852,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lookup_session_target_by_name_ignores_backend_search_term_mismatch()
-    -> color_eyre::Result<()> {
+    async fn lookup_session_target_by_name_searches_across_providers() -> color_eyre::Result<()> {
         let temp_dir = TempDir::new()?;
         let config = build_config(&temp_dir).await?;
         let thread_id = ThreadId::new();
@@ -1892,7 +1887,7 @@ mod tests {
             SessionSource::Cli,
         );
         builder.cwd = session_cwd;
-        let mut metadata = builder.build(config.model_provider_id.as_str());
+        let mut metadata = builder.build("other-provider");
         metadata.title = "Different rollout title".to_string();
         metadata.first_user_message = Some("preview text".to_string());
         state_runtime
