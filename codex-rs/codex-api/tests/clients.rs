@@ -369,3 +369,65 @@ async fn azure_default_store_attaches_ids_and_headers() -> Result<()> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn openai_preserves_assistant_message_id_and_status_in_request_body() -> Result<()> {
+    let state = RecordingState::default();
+    let transport = RecordingTransport::new(state.clone());
+    let client = ResponsesClient::new(transport, provider("openai"), NoAuth);
+
+    let request = ResponsesApiRequest {
+        model: "gpt-test".into(),
+        instructions: "Say hi".into(),
+        input: vec![ResponseItem::Message {
+            id: Some("msg_1".into()),
+            role: "assistant".into(),
+            content: vec![ContentItem::OutputText {
+                text: "previous answer".into(),
+            }],
+            end_turn: None,
+            phase: None,
+        }],
+        tools: Vec::new(),
+        tool_choice: "auto".into(),
+        parallel_tool_calls: false,
+        reasoning: None,
+        store: false,
+        stream: true,
+        include: Vec::new(),
+        service_tier: None,
+        prompt_cache_key: None,
+        text: None,
+    };
+
+    let _stream = client
+        .stream_request(
+            request,
+            ResponsesOptions {
+                compression: Compression::None,
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let requests = state.take_stream_requests();
+    assert_eq!(requests.len(), 1);
+    let req = &requests[0];
+
+    let input_item = req
+        .body
+        .as_ref()
+        .and_then(|body| body.get("input"))
+        .and_then(|input| input.get(0))
+        .expect("expected assistant message in request body");
+    assert_eq!(
+        input_item.get("id").and_then(|id| id.as_str()),
+        Some("msg_1")
+    );
+    assert_eq!(
+        input_item.get("status").and_then(|status| status.as_str()),
+        Some("completed")
+    );
+
+    Ok(())
+}

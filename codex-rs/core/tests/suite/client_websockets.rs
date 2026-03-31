@@ -1417,7 +1417,11 @@ async fn responses_websocket_v2_creates_without_previous_response_id_when_non_in
     skip_if_no_network!();
 
     let server = start_websocket_server(vec![vec![
-        vec![ev_response_created("resp-1"), ev_completed("resp-1")],
+        vec![
+            ev_response_created("resp-1"),
+            ev_assistant_message("msg-1", "assistant output"),
+            ev_completed("resp-1"),
+        ],
         vec![ev_response_created("resp-2"), ev_completed("resp-2")],
     ]])
     .await;
@@ -1427,7 +1431,11 @@ async fn responses_websocket_v2_creates_without_previous_response_id_when_non_in
     let prompt_one =
         prompt_with_input_and_instructions(vec![message_item("hello")], "base instructions one");
     let prompt_two = prompt_with_input_and_instructions(
-        vec![message_item("hello"), message_item("second")],
+        vec![
+            message_item("hello"),
+            assistant_message_item("msg-1", "assistant output"),
+            message_item("second"),
+        ],
         "base instructions two",
     );
 
@@ -1442,7 +1450,25 @@ async fn responses_websocket_v2_creates_without_previous_response_id_when_non_in
     assert_eq!(second.get("previous_response_id"), None);
     assert_eq!(
         second["input"],
-        serde_json::to_value(&prompt_two.input).expect("serialize full input")
+        json!([
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "hello"}]
+            },
+            {
+                "type": "message",
+                "id": "msg-1",
+                "status": "completed",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "assistant output"}]
+            },
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "second"}]
+            }
+        ])
     );
 
     server.shutdown().await;

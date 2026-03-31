@@ -8,7 +8,7 @@ use crate::requests::headers::build_conversation_headers;
 use crate::requests::headers::insert_header;
 use crate::requests::headers::subagent_header;
 use crate::requests::responses::Compression;
-use crate::requests::responses::attach_item_ids;
+use crate::requests::responses::attach_preserved_item_metadata;
 use crate::sse::spawn_response_stream;
 use crate::telemetry::SseTelemetry;
 use codex_client::HttpTransport;
@@ -81,9 +81,7 @@ impl<T: HttpTransport, A: AuthProvider> ResponsesClient<T, A> {
 
         let mut body = serde_json::to_value(&request)
             .map_err(|e| ApiError::Stream(format!("failed to encode responses request: {e}")))?;
-        if request.store && self.session.provider().is_azure_responses_endpoint() {
-            attach_item_ids(&mut body, &request.input);
-        }
+        attach_preserved_item_metadata(&mut body, &request.input);
 
         let mut headers = extra_headers;
         if let Some(ref conv_id) = conversation_id {
