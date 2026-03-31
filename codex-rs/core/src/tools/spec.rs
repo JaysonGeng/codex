@@ -86,6 +86,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub type JsonSchema = codex_tools::JsonSchema;
 
@@ -382,6 +383,60 @@ fn push_tool_spec(
     }
 }
 
+fn should_register_external_tool(builder: &ToolRegistryBuilder, name: &str, source: &str) -> bool {
+    if builder.has_spec_name(name) || builder.has_handler_key(name) {
+        tracing::warn!(
+            tool_name = name,
+            tool_source = source,
+            "skipping external tool because a tool with the same name is already registered"
+        );
+        false
+    } else {
+        true
+    }
+}
+
+fn register_external_function_tool<H>(
+    builder: &mut ToolRegistryBuilder,
+    name: &str,
+    tool: codex_tools::ResponsesApiTool,
+    handler: Arc<H>,
+    source: &str,
+    code_mode_enabled: bool,
+) where
+    H: crate::tools::registry::ToolHandler + 'static,
+{
+    if !should_register_external_tool(builder, name, source) {
+        return;
+    }
+    push_tool_spec(
+        builder,
+        ToolSpec::Function(tool),
+        /*supports_parallel_tool_calls*/ false,
+        code_mode_enabled,
+    );
+    builder.register_handler(name.to_string(), handler);
+}
+
+fn register_external_handler_alias<H>(
+    builder: &mut ToolRegistryBuilder,
+    key: String,
+    handler: Arc<H>,
+    source: &str,
+) where
+    H: crate::tools::registry::ToolHandler + 'static,
+{
+    if builder.has_handler_key(key.as_str()) {
+        tracing::warn!(
+            handler_key = key.as_str(),
+            handler_source = source,
+            "skipping external handler alias because the key is already registered"
+        );
+        return;
+    }
+    builder.register_handler(key, handler);
+}
+
 /// Builds the tool registry builder while collecting tool specs for later serialization.
 #[cfg(test)]
 pub(crate) fn build_specs(
@@ -644,8 +699,12 @@ pub(crate) fn build_specs_with_discoverable_tools(
         for tool in app_tools.values() {
             let alias_name =
                 tool_handler_key(tool.tool_name.as_str(), Some(tool.tool_namespace.as_str()));
-
-            builder.register_handler(alias_name, mcp_handler.clone());
+            register_external_handler_alias(
+                &mut builder,
+                alias_name,
+                mcp_handler.clone(),
+                "app_tool_alias",
+            );
         }
     }
 
@@ -900,15 +959,14 @@ pub(crate) fn build_specs_with_discoverable_tools(
 
         for (name, tool) in entries.into_iter() {
             match mcp_tool_to_responses_api_tool(name.clone(), &tool) {
-                Ok(converted_tool) => {
-                    push_tool_spec(
-                        &mut builder,
-                        ToolSpec::Function(converted_tool),
-                        /*supports_parallel_tool_calls*/ false,
-                        config.code_mode_enabled,
-                    );
-                    builder.register_handler(name, mcp_handler.clone());
-                }
+                Ok(converted_tool) => register_external_function_tool(
+                    &mut builder,
+                    name.as_str(),
+                    converted_tool,
+                    mcp_handler.clone(),
+                    "mcp",
+                    config.code_mode_enabled,
+                ),
                 Err(e) => {
                     tracing::error!("Failed to convert {name:?} MCP tool to OpenAI tool: {e:?}");
                 }
@@ -919,15 +977,14 @@ pub(crate) fn build_specs_with_discoverable_tools(
     if !dynamic_tools.is_empty() {
         for tool in dynamic_tools {
             match dynamic_tool_to_responses_api_tool(tool) {
-                Ok(converted_tool) => {
-                    push_tool_spec(
-                        &mut builder,
-                        ToolSpec::Function(converted_tool),
-                        /*supports_parallel_tool_calls*/ false,
-                        config.code_mode_enabled,
-                    );
-                    builder.register_handler(tool.name.clone(), dynamic_tool_handler.clone());
-                }
+                Ok(converted_tool) => register_external_function_tool(
+                    &mut builder,
+                    tool.name.as_str(),
+                    converted_tool,
+                    dynamic_tool_handler.clone(),
+                    "dynamic",
+                    config.code_mode_enabled,
+                ),
                 Err(e) => {
                     tracing::error!(
                         "Failed to convert dynamic tool {:?} to OpenAI tool: {e:?}",
@@ -992,3 +1049,7 @@ fn tool_suggest_entries(discoverable_tools: &[DiscoverableTool]) -> Vec<ToolSugg
 #[cfg(test)]
 #[path = "spec_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "spec_collision_tests.rs"]
+mod collision_tests;

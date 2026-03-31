@@ -463,6 +463,14 @@ impl ToolRegistryBuilder {
             .push(ConfiguredToolSpec::new(spec, supports_parallel_tool_calls));
     }
 
+    pub(crate) fn has_spec_name(&self, name: &str) -> bool {
+        self.specs.iter().any(|spec| spec.name() == name)
+    }
+
+    pub(crate) fn has_handler_key(&self, key: &str) -> bool {
+        self.handlers.contains_key(key)
+    }
+
     pub fn register_handler<H>(&mut self, name: impl Into<String>, handler: Arc<H>)
     where
         H: ToolHandler + 'static,
