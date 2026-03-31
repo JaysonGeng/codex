@@ -2047,6 +2047,125 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unified_exec_completion_starts_follow_up_turn_when_session_idle() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    skip_if_sandbox!(Ok(()));
+    skip_if_windows!(Ok(()));
+
+    let server = start_mock_server().await;
+
+    let mut builder = test_codex().with_config(|config| {
+        config.use_experimental_unified_exec_tool = true;
+        config
+            .features
+            .enable(Feature::UnifiedExec)
+            .expect("test config should allow feature update");
+    });
+    let TestCodex {
+        codex,
+        cwd,
+        session_configured,
+        ..
+    } = builder.build(&server).await?;
+
+    let call_id = "uexec-auto-wake";
+    let args = json!({
+        "cmd": "sleep 1 && echo ASYNC-DONE",
+        "yield_time_ms": 250,
+    });
+
+    let responses = vec![
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_completed("resp-1"),
+        ]),
+        sse(vec![
+            ev_response_created("resp-2"),
+            ev_assistant_message("msg-1", "waiting for background terminal"),
+            ev_completed("resp-2"),
+        ]),
+        sse(vec![
+            ev_response_created("resp-3"),
+            ev_assistant_message("msg-2", "background terminal handled"),
+            ev_completed("resp-3"),
+        ]),
+    ];
+    let request_log = mount_sse_sequence(&server, responses).await;
+
+    let session_model = session_configured.model.clone();
+
+    codex
+        .submit(Op::UserTurn {
+            items: vec![UserInput::Text {
+                text: "run a background terminal and continue when it finishes".into(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+            cwd: cwd.path().to_path_buf(),
+            approval_policy: AskForApproval::Never,
+            approvals_reviewer: None,
+            sandbox_policy: SandboxPolicy::DangerFullAccess,
+            model: session_model,
+            effort: None,
+            summary: None,
+            service_tier: None,
+            collaboration_mode: None,
+            personality: None,
+        })
+        .await?;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut completed_turns = 0;
+        while completed_turns < 2 {
+            let event = codex.next_event().await.expect("event");
+            if matches!(event.msg, EventMsg::TurnComplete(_)) {
+                completed_turns += 1;
+            }
+        }
+    })
+    .await
+    .expect("expected idle-session follow-up turn after background completion");
+
+    let requests = request_log.requests();
+    assert_eq!(requests.len(), 3);
+    let completion_outputs = requests[2]
+        .input()
+        .into_iter()
+        .filter(|item| {
+            item.get("type").and_then(Value::as_str) == Some("function_call_output")
+                && item.get("call_id").and_then(Value::as_str) == Some(call_id)
+        })
+        .filter_map(|item| match item.get("output") {
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(Value::Object(output)) => output
+                .get("content")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !completion_outputs.is_empty(),
+        "expected auto follow-up turn to include exec completion output"
+    );
+    let completion_output = completion_outputs
+        .into_iter()
+        .find(|output| output.contains("Process exited with code 0"))
+        .expect("expected a completed exec output in the auto follow-up request");
+    assert!(
+        completion_output.contains("Process exited with code 0"),
+        "expected completion metadata, got {completion_output:?}"
+    );
+    assert!(
+        completion_output.contains("ASYNC-DONE"),
+        "expected background terminal output, got {completion_output:?}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));

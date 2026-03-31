@@ -297,6 +297,36 @@ async fn subagent_notification_is_included_without_wait() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagent_completion_starts_follow_up_turn_when_parent_idle() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let auto_follow_up = mount_sse_once_match(
+        &server,
+        |req: &wiremock::Request| body_contains(req, "<subagent_notification>"),
+        sse(vec![
+            ev_response_created("resp-turn2-1"),
+            ev_assistant_message("msg-turn2-1", "auto wake path"),
+            ev_completed("resp-turn2-1"),
+        ]),
+    )
+    .await;
+
+    let (_test, _spawned_id) =
+        setup_turn_one_with_spawned_child(&server, Some(Duration::from_millis(300))).await?;
+
+    let requests = wait_for_requests(&auto_follow_up).await?;
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|req| !req.body_contains_text(TURN_2_NO_WAIT_PROMPT))
+    );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawned_child_receives_forked_parent_context() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

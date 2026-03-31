@@ -18,13 +18,27 @@ use crate::protocol::EventMsg;
 use crate::protocol::ExecCommandOutputDeltaEvent;
 use crate::protocol::ExecCommandSource;
 use crate::protocol::ExecOutputStream;
+use crate::tools::context::ExecCommandToolOutput;
+use crate::tools::context::ToolOutput;
+use crate::tools::context::ToolPayload;
 use crate::tools::events::ToolEmitter;
 use crate::tools::events::ToolEventCtx;
 use crate::tools::events::ToolEventFailure;
 use crate::tools::events::ToolEventStage;
+use crate::unified_exec::generate_chunk_id;
 use crate::unified_exec::head_tail_buffer::HeadTailBuffer;
 
 pub(crate) const TRAILING_OUTPUT_GRACE: Duration = Duration::from_millis(100);
+const COMPLETION_WAKE_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+struct BackgroundCompletionFollowUp {
+    call_id: String,
+    command: Vec<String>,
+    transcript: Arc<Mutex<HeadTailBuffer>>,
+    duration: Duration,
+    exit_code: i32,
+    failure_message: Option<String>,
+}
 
 /// Upper bound for a single ExecCommandOutputDelta chunk emitted by unified exec.
 ///
@@ -125,30 +139,58 @@ pub(crate) fn spawn_exit_watcher(
         let duration = Instant::now().saturating_duration_since(started_at);
         if let Some(message) = process.failure_message() {
             emit_failed_exec_end_for_unified_exec(
+                Arc::clone(&session_ref),
+                Arc::clone(&turn_ref),
+                call_id.clone(),
+                command.clone(),
+                cwd.clone(),
+                Some(process_id.to_string()),
+                Arc::clone(&transcript),
+                message.clone(),
+                duration,
+            )
+            .await;
+            maybe_queue_background_completion_follow_up(
+                process,
                 session_ref,
                 turn_ref,
-                call_id,
-                command,
-                cwd,
-                Some(process_id.to_string()),
-                transcript,
-                message,
-                duration,
+                BackgroundCompletionFollowUp {
+                    call_id,
+                    command,
+                    transcript,
+                    duration,
+                    exit_code: -1,
+                    failure_message: Some(message),
+                },
             )
             .await;
         } else {
             let exit_code = process.exit_code().unwrap_or(-1);
             emit_exec_end_for_unified_exec(
-                session_ref,
-                turn_ref,
-                call_id,
-                command,
-                cwd,
+                Arc::clone(&session_ref),
+                Arc::clone(&turn_ref),
+                call_id.clone(),
+                command.clone(),
+                cwd.clone(),
                 Some(process_id.to_string()),
-                transcript,
+                Arc::clone(&transcript),
                 String::new(),
                 exit_code,
                 duration,
+            )
+            .await;
+            maybe_queue_background_completion_follow_up(
+                process,
+                session_ref,
+                turn_ref,
+                BackgroundCompletionFollowUp {
+                    call_id,
+                    command,
+                    transcript,
+                    duration,
+                    exit_code,
+                    failure_message: None,
+                },
             )
             .await;
         }
@@ -273,6 +315,70 @@ pub(crate) async fn emit_failed_exec_end_for_unified_exec(
             ToolEventStage::Failure(ToolEventFailure::Output(output)),
         )
         .await;
+}
+
+async fn maybe_queue_background_completion_follow_up(
+    process: Arc<UnifiedExecProcess>,
+    session_ref: Arc<Session>,
+    turn_ref: Arc<TurnContext>,
+    completion: BackgroundCompletionFollowUp,
+) {
+    wait_for_turn_to_finish(session_ref.as_ref(), turn_ref.as_ref()).await;
+    if !process.claim_completion_follow_up() {
+        return;
+    }
+
+    let BackgroundCompletionFollowUp {
+        call_id,
+        command,
+        transcript,
+        duration,
+        exit_code,
+        failure_message,
+    } = completion;
+
+    let aggregated_output = match failure_message {
+        Some(message) => {
+            let stdout = resolve_aggregated_output(&transcript, String::new()).await;
+            if stdout.is_empty() {
+                message
+            } else {
+                format!("{stdout}\n{message}")
+            }
+        }
+        None => resolve_aggregated_output(&transcript, String::new()).await,
+    };
+    let response = ExecCommandToolOutput {
+        event_call_id: call_id.clone(),
+        chunk_id: generate_chunk_id(),
+        wall_time: duration,
+        raw_output: aggregated_output.into_bytes(),
+        max_output_tokens: None,
+        process_id: None,
+        exit_code: Some(exit_code),
+        original_token_count: None,
+        session_command: Some(command),
+    };
+    let response_item = response.to_response_item(
+        &call_id,
+        &ToolPayload::Function {
+            arguments: String::new(),
+        },
+    );
+    session_ref
+        .queue_response_items_for_next_turn(vec![response_item])
+        .await;
+    session_ref.maybe_start_turn_for_pending_work().await;
+}
+
+async fn wait_for_turn_to_finish(session_ref: &Session, turn_ref: &TurnContext) {
+    while session_ref
+        .turn_context_for_sub_id(&turn_ref.sub_id)
+        .await
+        .is_some()
+    {
+        tokio::time::sleep(COMPLETION_WAKE_POLL_INTERVAL).await;
+    }
 }
 
 fn split_valid_utf8_prefix(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {

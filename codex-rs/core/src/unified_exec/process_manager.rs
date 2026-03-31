@@ -420,7 +420,7 @@ impl UnifiedExecProcessManager {
         } else {
             self.refresh_process_state(process_id).await
         };
-        let (process_id, exit_code, event_call_id) = match status {
+        let (response_process_id, exit_code, event_call_id) = match status {
             ProcessStatus::Alive {
                 exit_code,
                 call_id,
@@ -436,6 +436,9 @@ impl UnifiedExecProcessManager {
                 });
             }
         };
+        if response_process_id.is_none() {
+            let _ = process.claim_completion_follow_up();
+        }
 
         let response = ExecCommandToolOutput {
             event_call_id,
@@ -443,7 +446,7 @@ impl UnifiedExecProcessManager {
             wall_time,
             raw_output: collected,
             max_output_tokens: request.max_output_tokens,
-            process_id,
+            process_id: response_process_id,
             exit_code,
             original_token_count: Some(original_token_count),
             session_command: Some(session_command.clone()),
