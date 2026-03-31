@@ -32,7 +32,8 @@ pub struct ShellSnapshot {
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const SNAPSHOT_RETENTION: Duration = Duration::from_secs(60 * 60 * 24 * 3); // 3 days retention.
 const SNAPSHOT_DIR: &str = "shell_snapshots";
-const EXCLUDED_EXPORT_VARS: &[&str] = &["PWD", "OLDPWD"];
+const INHERITED_PATH_ENV_VAR: &str = "__CODEX_SNAPSHOT_INHERITED_PATH";
+const EXCLUDED_EXPORT_VARS: &[&str] = &["PWD", "OLDPWD", INHERITED_PATH_ENV_VAR];
 
 impl ShellSnapshot {
     pub fn start_snapshotting(
@@ -281,6 +282,14 @@ async fn run_script_with_timeout(
     handler.args(&args[1..]);
     handler.stdin(Stdio::null());
     handler.current_dir(cwd);
+    match std::env::var_os("PATH") {
+        Some(path) => {
+            handler.env(INHERITED_PATH_ENV_VAR, path);
+        }
+        None => {
+            handler.env_remove(INHERITED_PATH_ENV_VAR);
+        }
+    }
     #[cfg(unix)]
     unsafe {
         handler.pre_exec(|| {
@@ -309,7 +318,8 @@ fn excluded_exports_regex() -> String {
 
 fn zsh_snapshot_script() -> String {
     let excluded = excluded_exports_regex();
-    let script = r##"if [[ -n "$ZDOTDIR" ]]; then
+    let script = r##"codex_snapshot_original_path="${__CODEX_SNAPSHOT_INHERITED_PATH-$PATH}"
+if [[ -n "$ZDOTDIR" ]]; then
   rc="$ZDOTDIR/.zshrc"
 else
   rc="$HOME/.zshrc"
@@ -329,6 +339,7 @@ alias_count=$(alias -L | wc -l | tr -d ' ')
 print "# aliases $alias_count"
 alias -L
 print ''
+PATH="$codex_snapshot_original_path"
 export_lines=$(export -p | awk '
 /^(export|declare -x|typeset -x) / {
   line=$0
@@ -353,7 +364,8 @@ fi
 
 fn bash_snapshot_script() -> String {
     let excluded = excluded_exports_regex();
-    let script = r##"if [ -z "$BASH_ENV" ] && [ -r "$HOME/.bashrc" ]; then
+    let script = r##"codex_snapshot_original_path="${__CODEX_SNAPSHOT_INHERITED_PATH-$PATH}"
+if [ -z "$BASH_ENV" ] && [ -r "$HOME/.bashrc" ]; then
   . "$HOME/.bashrc"
 fi
 echo '# Snapshot file'
@@ -373,6 +385,7 @@ alias_count=$(alias -p | wc -l | tr -d ' ')
 echo "# aliases $alias_count"
 alias -p
 echo ''
+PATH="$codex_snapshot_original_path"
 export_lines=$(
   while IFS= read -r name; do
     if [[ "$name" =~ ^(EXCLUDED_EXPORTS)$ ]]; then
@@ -395,7 +408,8 @@ fi
 
 fn sh_snapshot_script() -> String {
     let excluded = excluded_exports_regex();
-    let script = r##"if [ -n "$ENV" ] && [ -r "$ENV" ]; then
+    let script = r##"codex_snapshot_original_path="${__CODEX_SNAPSHOT_INHERITED_PATH-$PATH}"
+if [ -n "$ENV" ] && [ -r "$ENV" ]; then
   . "$ENV"
 fi
 echo '# Snapshot file'
@@ -427,6 +441,7 @@ if alias >/dev/null 2>&1; then
 else
   echo '# aliases 0'
 fi
+PATH="$codex_snapshot_original_path"
 if export -p >/dev/null 2>&1; then
   export_lines=$(export -p | awk '
 /^(export|declare -x|typeset -x) / {

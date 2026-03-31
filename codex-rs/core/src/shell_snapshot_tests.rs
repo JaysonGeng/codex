@@ -185,6 +185,41 @@ fn bash_snapshot_preserves_multiline_exports() -> Result<()> {
 }
 
 #[cfg(unix)]
+#[test]
+fn bash_snapshot_preserves_inherited_path_across_login_init() -> Result<()> {
+    let dir = tempdir()?;
+    let home = dir.path();
+    let inherited_path = "/nix/store/example-ripgrep/bin:/home/test/.nix-profile/bin:/usr/bin:/bin";
+    let bash_profile = "export PATH='/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games'\nexport __ETC_PROFILE_NIX_SOURCED=1\n";
+    std::fs::write(home.join(".bash_profile"), bash_profile)?;
+    let output = Command::new("/bin/bash")
+        .arg("-lc")
+        .arg(bash_snapshot_script())
+        .env("HOME", home)
+        .env("BASH_ENV", "/dev/null")
+        .env("PATH", inherited_path)
+        .env(INHERITED_PATH_ENV_VAR, inherited_path)
+        .env(
+            "NIX_PROFILES",
+            "/nix/var/nix/profiles/default /home/test/.nix-profile",
+        )
+        .output()?;
+    assert!(output.status.success());
+    let output = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        output.contains(&format!("declare -x PATH=\"{inherited_path}\"")),
+        "snapshot should preserve the inherited PATH after login init; output={output:?}"
+    );
+    assert!(
+        output.contains("declare -x __ETC_PROFILE_NIX_SOURCED=\"1\""),
+        "snapshot should still capture shell init state when PATH stays consistent; output={output:?}"
+    );
+
+    Ok(())
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn try_new_creates_and_deletes_snapshot_file() -> Result<()> {
     let dir = tempdir()?;
