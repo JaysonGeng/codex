@@ -221,7 +221,7 @@ use codex_core::find_thread_path_by_id_str;
 use codex_core::mcp::auth::discover_supported_scopes;
 use codex_core::mcp::auth::resolve_oauth_scopes;
 use codex_core::mcp::collect_mcp_snapshot;
-use codex_core::mcp::group_tools_by_server;
+use codex_core::mcp::qualified_mcp_tool_name_prefix;
 use codex_core::models_manager::collaboration_mode_presets::CollaborationModesConfig;
 use codex_core::parse_cursor;
 use codex_core::plugins::MarketplaceError;
@@ -261,6 +261,7 @@ use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::dynamic_tools::DynamicToolSpec as CoreDynamicToolSpec;
 use codex_protocol::items::TurnItem;
+use codex_protocol::mcp::Tool;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::ConversationAudioParams;
@@ -5053,8 +5054,6 @@ impl CodexMessageProcessor {
     ) {
         let snapshot = collect_mcp_snapshot(&config).await;
 
-        let tools_by_server = group_tools_by_server(&snapshot.tools);
-
         let mut server_names: Vec<String> = config
             .mcp_servers
             .keys()
@@ -5101,7 +5100,7 @@ impl CodexMessageProcessor {
             .iter()
             .map(|name| McpServerStatus {
                 name: name.clone(),
-                tools: tools_by_server.get(name).cloned().unwrap_or_default(),
+                tools: Self::mcp_status_tools_for_server(&snapshot.tools, name),
                 resources: snapshot.resources.get(name).cloned().unwrap_or_default(),
                 resource_templates: snapshot
                     .resource_templates
@@ -5126,6 +5125,21 @@ impl CodexMessageProcessor {
         let response = ListMcpServerStatusResponse { data, next_cursor };
 
         outgoing.send_response(request_id, response).await;
+    }
+
+    fn mcp_status_tools_for_server(
+        snapshot_tools: &HashMap<String, Tool>,
+        server_name: &str,
+    ) -> HashMap<String, Tool> {
+        let prefix = qualified_mcp_tool_name_prefix(server_name);
+        snapshot_tools
+            .iter()
+            .filter_map(|(qualified_name, tool)| {
+                qualified_name
+                    .strip_prefix(&prefix)
+                    .map(|tool_name| (tool_name.to_string(), tool.clone()))
+            })
+            .collect()
     }
 
     async fn send_invalid_request_error(&self, request_id: ConnectionRequestId, message: String) {
@@ -8723,6 +8737,19 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::TempDir;
 
+    fn test_mcp_tool(name: &str) -> Tool {
+        Tool {
+            name: name.to_string(),
+            title: None,
+            description: None,
+            input_schema: json!({"type": "object", "properties": {}}),
+            output_schema: None,
+            annotations: None,
+            icons: None,
+            meta: None,
+        }
+    }
+
     #[test]
     fn validate_dynamic_tools_rejects_unsupported_input_schema() {
         let tools = vec![ApiDynamicToolSpec {
@@ -8805,6 +8832,25 @@ mod tests {
                 "errorCode": "RequestFailed",
                 "detail": "failed to load your workspace-managed config",
             }))
+        );
+    }
+
+    #[test]
+    fn mcp_status_tools_for_server_matches_sanitized_hyphenated_names() {
+        let snapshot_tools = HashMap::from([
+            (
+                "mcp__some_server__lookup".to_string(),
+                test_mcp_tool("lookup"),
+            ),
+            ("mcp__other__ping".to_string(), test_mcp_tool("ping")),
+        ]);
+
+        let tools =
+            CodexMessageProcessor::mcp_status_tools_for_server(&snapshot_tools, "some-server");
+
+        assert_eq!(
+            tools,
+            HashMap::from([("lookup".to_string(), test_mcp_tool("lookup"))])
         );
     }
 
