@@ -372,6 +372,10 @@ impl EventProcessor for EventProcessorWithHumanOutput {
         CodexStatus::Running
     }
 
+    fn final_message(&self) -> Option<&str> {
+        self.final_message.as_deref()
+    }
+
     fn print_final_output(&mut self) {
         if self.emit_final_message_on_shutdown
             && let Some(path) = self.last_message_path.as_deref()

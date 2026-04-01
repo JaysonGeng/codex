@@ -9,6 +9,7 @@ mod event_processor;
 mod event_processor_with_human_output;
 pub mod event_processor_with_jsonl_output;
 pub mod exec_events;
+mod output_schema_validation;
 
 pub use cli::Cli;
 pub use cli::Command;
@@ -84,6 +85,8 @@ use codex_utils_oss::ensure_oss_provider_ready;
 use codex_utils_oss::get_default_model_for_oss_provider;
 use event_processor_with_human_output::EventProcessorWithHumanOutput;
 use event_processor_with_jsonl_output::EventProcessorWithJsonOutput;
+use exec_events::ThreadErrorEvent;
+use exec_events::ThreadEvent;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::IsTerminal;
@@ -647,6 +650,10 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             )
         }
     };
+    let requested_output_schema = match &initial_operation {
+        InitialOperation::UserTurn { output_schema, .. } => output_schema.clone(),
+        InitialOperation::Review { .. } => None,
+    };
 
     // Print the effective configuration and initial request so users can see what Codex
     // is using.
@@ -823,12 +830,53 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     if let Err(err) = client.shutdown().await {
         warn!("in-process app-server shutdown failed: {err}");
     }
-    event_processor.print_final_output();
+
+    if !error_seen
+        && let Some(output_schema) = requested_output_schema.as_ref()
+        && let Err(validation_error) = output_schema_validation::validate_final_message(
+            event_processor.final_message(),
+            output_schema,
+        )
+    {
+        emit_output_schema_validation_error(json_mode, validation_error);
+        error_seen = true;
+    }
+
+    if !error_seen {
+        event_processor.print_final_output();
+    }
     if error_seen {
         std::process::exit(1);
     }
 
     Ok(())
+}
+
+fn emit_output_schema_validation_error(json_mode: bool, validation_error: String) {
+    let message = format!("final output did not satisfy --output-schema: {validation_error}");
+    if json_mode {
+        emit_json_exec_error_event(message);
+    } else {
+        eprintln!("ERROR: {message}");
+    }
+}
+
+#[allow(clippy::print_stdout)]
+fn emit_json_exec_error_event(message: String) {
+    println!(
+        "{}",
+        serde_json::to_string(&ThreadEvent::Error(ThreadErrorEvent { message })).unwrap_or_else(
+            |err| {
+                serde_json::json!({
+                    "type": "error",
+                    "message": format!(
+                        "failed to serialize output-schema validation error: {err}"
+                    ),
+                })
+                .to_string()
+            }
+        )
+    );
 }
 
 fn sandbox_mode_from_policy(
