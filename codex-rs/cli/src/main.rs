@@ -1,8 +1,6 @@
 use clap::Args;
-use clap::CommandFactory;
 use clap::Parser;
 use clap_complete::Shell;
-use clap_complete::generate;
 use codex_arg0::Arg0DispatchPaths;
 use codex_arg0::arg0_dispatch_or_else;
 use codex_chatgpt::apply_command::ApplyCommand;
@@ -36,6 +34,7 @@ use supports_color::Stream;
 
 #[cfg(target_os = "macos")]
 mod app_cmd;
+mod completion;
 #[cfg(target_os = "macos")]
 mod desktop_app;
 mod mcp_cmd;
@@ -43,6 +42,8 @@ mod mcp_cmd;
 mod wsl_paths;
 
 use crate::mcp_cmd::McpCli;
+use completion::handle_internal_completion_command;
+use completion::print_completion;
 
 use codex_core::config::Config;
 use codex_core::config::ConfigOverrides;
@@ -600,6 +601,10 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
+    if handle_internal_completion_command().await? {
+        return Ok(());
+    }
+
     let MultitoolCli {
         config_overrides: mut root_config_overrides,
         feature_toggles,
@@ -839,7 +844,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 root_remote_auth_token_env.as_deref(),
                 "completion",
             )?;
-            print_completion(completion_cli);
+            print_completion(completion_cli.shell)?;
         }
         Some(Subcommand::Cloud(mut cloud_cli)) => {
             reject_remote_mode_for_subcommand(
@@ -1360,12 +1365,6 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli)
         .config_overrides
         .raw_overrides
         .extend(subcommand_cli.config_overrides.raw_overrides);
-}
-
-fn print_completion(cmd: CompletionCommand) {
-    let mut app = MultitoolCli::command();
-    let name = "codex";
-    generate(cmd.shell, &mut app, name, &mut std::io::stdout());
 }
 
 #[cfg(test)]
